@@ -1,0 +1,22 @@
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev dwarves
+          git clone --depth 1 -b sm7125-6.14.7-r2 https://github.com/sm7125-mainline/linux.git
+          cd linux
+          zcat ../config.gz > .config
+          scripts/config -e EROFS_FS -e FS_VERITY -e OVERLAY_FS
+          make olddefconfig
+          make -j$(nproc) Image.gz dtbs modules
+          make INSTALL_MOD_PATH=$GITHUB_WORKSPACE/out modules_install
+          cp .config arch/arm64/boot/Image.gz arch/arm64/boot/dts/qcom/sm7125-xiaomi-*.dtb ../out/
+          tar czf ../kernel.tar.gz -C ../out .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: curtana-kernel
+          path: kernel.tar.gz
