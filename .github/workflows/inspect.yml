@@ -5,12 +5,13 @@ jobs:
     steps:
       - run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/hostedtoolcache
-          curl -fL https://downloads.armadaos.dev/release/armada-20261109.img.gz | gunzip | cp --sparse=always /dev/stdin armada.img
-          sudo fdisk -l armada.img
+          curl -fsSL https://downloads.armadaos.dev/release/armada-20261109.img.gz | gunzip | cp --sparse=always /dev/stdin armada.img
           LOOP=$(sudo losetup -fP --show armada.img)
-          sudo lsblk -o NAME,SIZE,FSTYPE,LABEL $LOOP
-          for p in ${LOOP}p*; do
-            echo "== $p"
-            mkdir -p m
-            sudo mount -o ro $p m && { sudo find m -maxdepth 3 | head -60; sudo cat m/loader/entries/*.conf m/boot/loader/entries/*.conf 2>/dev/null; sudo umount m; } || true
-          done
+          mkdir m && sudo mount -o ro,subvol=/ ${LOOP}p3 m
+          df -h m
+          D=$(sudo sh -c 'ls -d m/root/ostree/deploy/*/deploy/*.0' | head -1)
+          echo "$D"
+          sudo cat $D/usr/lib/ostree/prepare-root.conf $D/etc/fstab || true
+          sudo ls $D/usr/lib/modules $D/usr/lib/dracut/dracut.conf.d $D/etc/dracut.conf.d || true
+          sudo sh -c "cat $D/usr/lib/dracut/dracut.conf.d/*.conf" || true
+          sudo ls $D/usr/bin/dracut || true
