@@ -1,0 +1,65 @@
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: read
+jobs:
+  armada:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/hostedtoolcache /usr/local/.ghcup /usr/share/swift
+          sudo docker system prune -af || true
+          ID=$(gh run list --workflow kernel.yml --status success -L1 --json databaseId -q '.[0].databaseId')
+          gh run download $ID -n curtana-kernel
+          mkdir k p out
+          tar xzf kernel.tar.gz -C k
+          curl -fsSL https://github.com/$GH_REPO/releases/download/phone/phone.tar.gz | tar xz -C p
+          curl -fsSL https://downloads.armadaos.dev/release/armada-20261109.img.gz | gunzip | cp --sparse=always /dev/stdin armada.img
+      - shell: sudo bash -e {0}
+        run: |
+          LOOP=$(losetup -fP --show armada.img)
+          mkdir m
+          mount -o subvol=/ ${LOOP}p3 m
+          D=$(ls -d m/root/ostree/deploy/default/deploy/*.0)
+          K=$(ls k/lib/modules)
+          cp -a k/lib/modules/$K $D/usr/lib/modules/
+          rm -f $D/usr/lib/modules/$K/build $D/usr/lib/modules/$K/source
+          cp -a --remove-destination p/lib/firmware/. $D/usr/lib/firmware/
+          rm -f $D/usr/lib/ostree/prepare-root.conf
+          printf '[composefs]\nenabled = no\n[sysroot]\nreadonly = true\n' > $D/usr/lib/ostree/prepare-root.conf
+          sed -i '/ \/boot /d' $D/etc/fstab
+          ln -sf /dev/null $D/etc/systemd/system/bootc-fetch-apply-updates.timer
+          FW=$(cd p/lib/firmware && find . ! -type d \( -ipath '*nt36*' -o -ipath '*novatek*' -o -name 'a6[13]*' -o -path '*sm7125*' \) | sed 's|^\.|/usr/lib/firmware|' | tr '\n' ' ')
+          for d in proc sys dev; do mount --bind /$d $D/$d; done
+          for d in tmp var run; do mount -t tmpfs tmpfs $D/$d; done
+          mkdir -p $D/var/tmp $D/var/roothome
+          chroot $D depmod $K
+          chroot $D dracut --no-hostonly --gzip --kver $K --install "$FW" --omit "fips clevis clevis-pin-tpm2 tpm2-tss lvm crypt virtiofs" -f /tmp/initramfs
+          cp $D/tmp/initramfs out/initramfs
+          for d in proc sys dev tmp var run; do umount -l $D/$d; done
+
+          truncate -s 402653184 out/boot.img
+          mkfs.vfat -F 32 -S 4096 -s 1 -n ARMADA out/boot.img
+          mkdir b
+          mount -o loop out/boot.img b
+          mkdir -p b/efi b/loader/entries b/dtbs/qcom
+          cp -r p/boot/efi/. b/efi/
+          cp k/*curtana*.dtb b/dtbs/qcom/
+          gunzip -c k/Image.gz > b/vmlinuz
+          mv out/initramfs b/initramfs
+          printf 'title Armada\nlinux /vmlinuz\ninitrd /initramfs\noptions root=UUID=5ca1d36f-3946-44e0-930d-12c39dcd4242 rootflags=subvol=/root,noatime,compress=zstd:1 rw rootwait console=tty0 loglevel=7 plymouth.enable=0 systemd.show_status=true enforcing=0 ostree=/ostree/boot.1/default/5321f797ba70932cb29f103dc51438f72c9bd4da9fe9f70cba215779c8065769/0\n' > b/loader/entries/armada.conf
+          ls -lh b b/efi/boot
+          umount b
+
+          fstrim m || true
+          umount m
+          dd if=${LOOP}p3 bs=4M status=none | gzip -1 > out/root.img.gz
+          ls -lh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: armada-curtana
+          path: out/
+          compression-level: 0
